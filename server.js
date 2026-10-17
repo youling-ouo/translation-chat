@@ -90,19 +90,24 @@ async function backupDictionary() {
     }
 }
 
-// --- 接收前端回報，並發送附帶按鈕的 Discord 訊息 (維持原樣) ---
+// --- 接收前端回報，並發送附帶按鈕的 Discord 訊息 ---
 app.post('/api/report', async (req, res) => {
     const { type, cnTerm, twTerm } = req.body;
     
     try {
         const channel = await discordClient.channels.fetch(process.env.DISCORD_CHANNEL_ID);
         
+        // 修正：根據回報類型正確顯示名稱
+        let typeText = '錯誤用語';
+        if (type === 'missing') typeText = '缺少用語';
+        else if (type === 'protect') typeText = '保護/例外用語';
+
         // 建立訊息卡片
         const embed = new EmbedBuilder()
             .setTitle("🚨 收到新的用語回報")
             .setColor(0x3498db)
             .addFields(
-                { name: "回報類型", value: type === 'missing' ? '缺少用語' : '錯誤用語', inline: true },
+                { name: "回報類型", value: typeText, inline: true },
                 { name: "中國用語", value: cnTerm, inline: true },
                 { name: "台灣用語", value: twTerm, inline: true }
             );

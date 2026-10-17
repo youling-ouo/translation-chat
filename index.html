@@ -488,6 +488,7 @@
               placeholder="搜尋中國用語或台灣用語..."
               onkeyup="filterDict()"
               data-translate
+              data-original-placeholder="搜尋中國用語或台灣用語..."
             />
           </div>
           <div
@@ -583,7 +584,7 @@
           </div>
         </div>
 
-        <!-- ✨ 新增：例外保護詞庫專用分頁 -->
+        <!-- 例外保護詞庫專用分頁 -->
         <div id="section-protectView" class="section">
           <h2 data-translate>🛡️ 例外保護詞庫 (防誤砍清單)</h2>
           <div style="margin-bottom: 15px">
@@ -593,6 +594,7 @@
               placeholder="搜尋例外保護詞彙..."
               onkeyup="filterProtectDict()"
               data-translate
+              data-original-placeholder="搜尋例外保護詞彙..."
             />
           </div>
           <div
@@ -710,6 +712,7 @@
               id="trans-input"
               rows="4"
               data-translate
+              data-original-placeholder="請輸入需要翻譯的文章..."
               placeholder="請輸入需要翻譯的文章..."
             ></textarea>
             <div class="hint" data-translate>
@@ -764,6 +767,7 @@
               rows="3"
               oninput="handleChatInputPreview()"
               data-translate
+              data-original-placeholder="輸入訊息，系統將自動轉換與翻譯..."
               placeholder="輸入訊息，系統將自動轉換與翻譯..."
             ></textarea>
             <div class="chat-preview-box" id="chatPreview"></div>
@@ -797,13 +801,15 @@
               <input
                 type="text"
                 data-translate
-                placeholder="中國用語 (例: 視頻 / 從小學習)"
+                data-original-placeholder="中國用語 (例: 視頻)"
+                placeholder="中國用語 (例: 視頻)"
                 class="word-a"
               />
               <input
                 type="text"
                 data-translate
-                placeholder="台灣用語 (例: 影片 / 從小學習)"
+                data-original-placeholder="台灣用語 (例: 影片)"
+                placeholder="台灣用語 (例: 影片)"
                 class="word-b"
               />
             </div>
@@ -832,7 +838,8 @@
               id="feedbackInput"
               style="flex: 1; margin-bottom: 20px"
               data-translate
-              placeholder="請輸入您的意見回饋..."
+              data-original-placeholder="請輸入您的意見回饋內容..."
+              placeholder="請輸入您的意見回饋內容..."
             ></textarea>
             <button
               class="action-btn"
@@ -876,6 +883,30 @@
       document.addEventListener("DOMContentLoaded", () => {
         cacheOriginalText();
         initLanguage();
+
+        // 動態監聽回報類型變更，切換「例外保護」時隱藏第二欄或調整 placeholder
+        document.getElementById("reportType").addEventListener("change", (e) => {
+          const type = e.target.value;
+          document.querySelectorAll(".report-row").forEach((row) => {
+            const inputA = row.querySelector(".word-a");
+            const inputB = row.querySelector(".word-b");
+            if (type === "protect") {
+              inputB.style.display = "none";
+              inputB.value = "";
+              inputA.setAttribute(
+                "data-original-placeholder",
+                currentLang === "zh-CN" ? "例外保护词汇 (例: 國民小學 / 從小學習)" : "例外保護用語 (例: 國民小學 / 從小學習)"
+              );
+            } else {
+              inputB.style.display = "block";
+              inputA.setAttribute(
+                "data-original-placeholder",
+                currentLang === "zh-CN" ? "中国用语 (例: 视频)" : "中國用語 (例: 視頻)"
+              );
+            }
+          });
+          applyLanguage();
+        });
       });
 
       function cacheOriginalText() {
@@ -1109,14 +1140,22 @@
 
       function addReportRow() {
         const container = document.getElementById("report-container");
+        const type = document.getElementById("reportType").value;
         const row = document.createElement("div");
         row.className = "report-row";
+        
+        const placeholderA = currentLang === "zh-CN"
+          ? (type === "protect" ? "例外保护词汇 (例: 國民小學 / 從小學習)" : "中国用语 (例: 视频)")
+          : (type === "protect" ? "例外保護用語 (例: 國民小學 / 從小學習)" : "中國用語 (例: 視頻)");
+        const placeholderB = currentLang === "zh-CN" ? "台湾用语 (例: 影片)" : "台灣用語 (例: 影片)";
+
         row.innerHTML = `
-                <input type="text" data-translate placeholder="中國用語 (例: 視頻 / 從小學習)" class="word-a">
-                <input type="text" data-translate placeholder="台灣用語 (例: 影片 / 從小學習)" class="word-b">
-                <button class="btn-delete" onclick="removeReportRow(this)">✖</button>
-            `;
+            <input type="text" data-translate data-original-placeholder="${placeholderA}" placeholder="${placeholderA}" class="word-a">
+            <input type="text" data-translate data-original-placeholder="${placeholderB}" placeholder="${placeholderB}" class="word-b" style="${type === 'protect' ? 'display:none;' : ''}">
+            <button class="btn-delete" onclick="removeReportRow(this)">✖</button>
+        `;
         container.appendChild(row);
+        cacheOriginalText();
         applyLanguage();
       }
 
@@ -1130,7 +1169,6 @@
         let successCount = 0;
         let totalToSubmit = 0;
 
-        // 1. 清理特殊符號與垃圾洗頻字元
         const sanitizeTerm = (str) => {
           return str
             .trim()
@@ -1141,23 +1179,33 @@
           let rawCnTerm = row.querySelector(".word-a").value.trim();
           let rawTwTerm = row.querySelector(".word-b").value.trim();
 
-          // 2. 先清除特殊符號
+          // 驗證邏輯：
+          // 如果是 missing 或 wrong，必須兩欄都填寫
+          if (type === "missing" || type === "wrong") {
+            if (!rawCnTerm || !rawTwTerm) {
+              alert(convertFont("錯誤用語與沒有的用語回報，必須完整填寫中國用語與台灣用語兩欄！"));
+              return;
+            }
+          }
+
+          // 如果是 protect，只要填寫一個欄位即可
+          if (type === "protect") {
+            if (!rawCnTerm && rawTwTerm) rawCnTerm = rawTwTerm;
+            if (!rawCnTerm && !rawTwTerm) continue; // 空白列跳過
+            rawTwTerm = rawCnTerm;
+          }
+
           let cnTerm = sanitizeTerm(rawCnTerm);
           let twTerm = sanitizeTerm(rawTwTerm);
 
-          // 3. 核心優化：統一將輸入的文字轉為繁體中文（無論使用者輸入簡中或繁中）
           cnTerm = cn2tw(cnTerm);
           twTerm = cn2tw(twTerm);
 
-          // 如果是保護類型，確保兩邊填寫一致
-          if (type === "protect" && cnTerm && !twTerm) {
-            twTerm = cnTerm;
-          } else if (type === "protect" && !cnTerm && twTerm) {
-            cnTerm = twTerm;
+          if (type === "protect") {
+            twTerm = cnTerm; // 例外保護用語 key 與 value 相同
           }
 
           if (cnTerm && twTerm) {
-            // 4. 檢查字典中是否已經存在（此時因為都轉成繁中，比對會更精準）
             const exists = Object.keys(dictionary).some((k) => {
               const isKeyMatch = k === cnTerm || tw2cn(k) === tw2cn(cnTerm);
               const isValueMatch = dictionary[k] === twTerm;
@@ -1196,11 +1244,15 @@
           alert(
             convertFont(`成功發送 ${successCount} 組用語回報至機器人審核！`),
           );
-          document.getElementById("report-container").innerHTML = `
+          const container = document.getElementById("report-container");
+          const placeholderA = currentLang === "zh-CN" ? "中国用语 (例: 视频)" : "中國用語 (例: 視頻)";
+          const placeholderB = currentLang === "zh-CN" ? "台湾用语 (例: 影片)" : "台灣用語 (例: 影片)";
+          container.innerHTML = `
                     <div class="report-row">
-                        <input type="text" data-translate placeholder="中國用語 (例: 視頻 / 從小學習)" class="word-a">
-                        <input type="text" data-translate placeholder="台灣用語 (例: 影片 / 從小學習)" class="word-b">
+                        <input type="text" data-translate data-original-placeholder="${placeholderA}" placeholder="${placeholderA}" class="word-a">
+                        <input type="text" data-translate data-original-placeholder="${placeholderB}" placeholder="${placeholderB}" class="word-b" style="${type === 'protect' ? 'display:none;' : ''}">
                     </div>`;
+          cacheOriginalText();
           applyLanguage();
         } else if (totalToSubmit > 0) {
           alert(convertFont("回報失敗，請檢查連線狀態。"));
@@ -1461,7 +1513,6 @@
 
         if (!tbody || !countDiv) return;
 
-        // 過濾出保護詞條 (即 cn === tw 的項目)
         const protectEntries = Object.entries(dictionary).filter(
           ([cn, tw]) => cn === tw,
         );
@@ -1485,7 +1536,7 @@
 
         tbody.innerHTML = "";
         if (pageEntries.length === 0) {
-          tbody.innerHTML = `<tr><td style="padding: 20px; color: #8e9297; text-align: center;">目前尚無例外保護詞條</td></tr>`;
+          tbody.innerHTML = `<tr><td style="padding: 20px; color: #8e9297; text-align: center;">${convertFont("目前尚無例外保護詞條")}</td></tr>`;
         } else {
           pageEntries.forEach(([cn]) => {
             const tr = document.createElement("tr");

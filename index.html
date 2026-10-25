@@ -1080,11 +1080,23 @@
             );
           });
         } else {
+          // 1. 第一輪：先建立真正的「繁 -> 簡」翻譯對應（cnKey !== twVal）
           const reverseDict = {};
           Object.keys(dictionary).forEach((key) => {
-            if (dictionary[key]) {
-              reverseDict[dictionary[key]] = key;
-              reverseDict[cn2tw(dictionary[key])] = key;
+            const val = dictionary[key];
+            if (key && val && key !== val) {
+              reverseDict[val] = key;
+              reverseDict[cn2tw(val)] = key;
+            }
+          });
+
+          // 2. 第二輪：再補上純例外保護詞（key === val），但絕不覆蓋已存在的真實翻譯對應
+          Object.keys(dictionary).forEach((key) => {
+            const val = dictionary[key];
+            if (key && val && key === val) {
+              if (!reverseDict[val]) reverseDict[val] = key;
+              const twForm = cn2tw(val);
+              if (!reverseDict[twForm]) reverseDict[twForm] = key;
             }
           });
 

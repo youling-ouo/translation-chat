@@ -923,23 +923,16 @@
             !el.hasAttribute("data-original-placeholder")
           ) {
             el.setAttribute("data-original-placeholder", el.placeholder.trim());
+          } else if (el.children.length > 0) {
+            // 如果內部有子標籤（如 <strong>），直接備份完整的 innerHTML
+            if (!el.hasAttribute("data-original-html")) {
+              el.setAttribute("data-original-html", el.innerHTML.trim());
+            }
           } else {
-            const walker = document.createTreeWalker(
-              el,
-              NodeFilter.SHOW_TEXT,
-              null,
-              false,
-            );
-            let node;
-            while ((node = walker.nextNode())) {
-              const text = node.nodeValue.trim();
-              if (
-                text &&
-                node.parentElement &&
-                !node.parentElement.hasAttribute("data-original-text")
-              ) {
-                node.parentElement.setAttribute("data-original-text", text);
-              }
+            // 一般純文字區塊
+            if (!el.hasAttribute("data-original-text")) {
+              const txt = el.innerText || el.textContent;
+              if (txt) el.setAttribute("data-original-text", txt.trim());
             }
           }
         });
@@ -969,7 +962,6 @@
             currentLang === "zh-TW" ? "切換為簡體中文" : "切换为繁体中文";
         });
 
-        // 轉換所有帶有 data-translate 的 DOM 元素及其文字節點
         document.querySelectorAll("[data-translate]").forEach((el) => {
           if (
             (el.tagName === "INPUT" || el.tagName === "TEXTAREA") &&
@@ -978,32 +970,11 @@
             el.placeholder = convertFont(
               el.getAttribute("data-original-placeholder"),
             );
-          } else {
-            const walker = document.createTreeWalker(
-              el,
-              NodeFilter.SHOW_TEXT,
-              null,
-              false,
-            );
-            let node;
-            while ((node = walker.nextNode())) {
-              const parent = node.parentElement;
-              if (parent) {
-                if (
-                  !parent.hasAttribute("data-original-text") &&
-                  node.nodeValue.trim()
-                ) {
-                  parent.setAttribute(
-                    "data-original-text",
-                    node.nodeValue.trim(),
-                  );
-                }
-                const origText = parent.getAttribute("data-original-text");
-                if (origText) {
-                  node.nodeValue = convertFont(origText);
-                }
-              }
-            }
+          } else if (el.hasAttribute("data-original-html")) {
+            // 轉換帶有 HTML 結構的區塊（OpenCC 只會轉中文字，標籤會完美保留）
+            el.innerHTML = convertFont(el.getAttribute("data-original-html"));
+          } else if (el.hasAttribute("data-original-text")) {
+            el.innerText = convertFont(el.getAttribute("data-original-text"));
           }
         });
 

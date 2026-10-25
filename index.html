@@ -885,28 +885,34 @@
         initLanguage();
 
         // 動態監聽回報類型變更，切換「例外保護」時隱藏第二欄或調整 placeholder
-        document.getElementById("reportType").addEventListener("change", (e) => {
-          const type = e.target.value;
-          document.querySelectorAll(".report-row").forEach((row) => {
-            const inputA = row.querySelector(".word-a");
-            const inputB = row.querySelector(".word-b");
-            if (type === "protect") {
-              inputB.style.display = "none";
-              inputB.value = "";
-              inputA.setAttribute(
-                "data-original-placeholder",
-                currentLang === "zh-CN" ? "例外保护词汇 (例: 國民小學 / 從小學習)" : "例外保護用語 (例: 國民小學 / 從小學習)"
-              );
-            } else {
-              inputB.style.display = "block";
-              inputA.setAttribute(
-                "data-original-placeholder",
-                currentLang === "zh-CN" ? "中国用语 (例: 视频)" : "中國用語 (例: 視頻)"
-              );
-            }
+        document
+          .getElementById("reportType")
+          .addEventListener("change", (e) => {
+            const type = e.target.value;
+            document.querySelectorAll(".report-row").forEach((row) => {
+              const inputA = row.querySelector(".word-a");
+              const inputB = row.querySelector(".word-b");
+              if (type === "protect") {
+                inputB.style.display = "none";
+                inputB.value = "";
+                inputA.setAttribute(
+                  "data-original-placeholder",
+                  currentLang === "zh-CN"
+                    ? "例外保护词汇 (例: 國民小學 / 從小學習)"
+                    : "例外保護用語 (例: 國民小學 / 從小學習)",
+                );
+              } else {
+                inputB.style.display = "block";
+                inputA.setAttribute(
+                  "data-original-placeholder",
+                  currentLang === "zh-CN"
+                    ? "中国用语 (例: 视频)"
+                    : "中國用語 (例: 視頻)",
+                );
+              }
+            });
+            applyLanguage();
           });
-          applyLanguage();
-        });
       });
 
       function cacheOriginalText() {
@@ -917,12 +923,24 @@
             !el.hasAttribute("data-original-placeholder")
           ) {
             el.setAttribute("data-original-placeholder", el.placeholder.trim());
-          } else if (
-            !el.hasAttribute("data-original-text") &&
-            el.children.length === 0
-          ) {
-            const txt = el.innerText || el.textContent;
-            if (txt) el.setAttribute("data-original-text", txt.trim());
+          } else {
+            const walker = document.createTreeWalker(
+              el,
+              NodeFilter.SHOW_TEXT,
+              null,
+              false,
+            );
+            let node;
+            while ((node = walker.nextNode())) {
+              const text = node.nodeValue.trim();
+              if (
+                text &&
+                node.parentElement &&
+                !node.parentElement.hasAttribute("data-original-text")
+              ) {
+                node.parentElement.setAttribute("data-original-text", text);
+              }
+            }
           }
         });
       }
@@ -951,6 +969,7 @@
             currentLang === "zh-TW" ? "切換為簡體中文" : "切换为繁体中文";
         });
 
+        // 轉換所有帶有 data-translate 的 DOM 元素及其文字節點
         document.querySelectorAll("[data-translate]").forEach((el) => {
           if (
             (el.tagName === "INPUT" || el.tagName === "TEXTAREA") &&
@@ -959,14 +978,36 @@
             el.placeholder = convertFont(
               el.getAttribute("data-original-placeholder"),
             );
-          } else if (
-            el.hasAttribute("data-original-text") &&
-            el.children.length === 0
-          ) {
-            el.innerText = convertFont(el.getAttribute("data-original-text"));
+          } else {
+            const walker = document.createTreeWalker(
+              el,
+              NodeFilter.SHOW_TEXT,
+              null,
+              false,
+            );
+            let node;
+            while ((node = walker.nextNode())) {
+              const parent = node.parentElement;
+              if (parent) {
+                if (
+                  !parent.hasAttribute("data-original-text") &&
+                  node.nodeValue.trim()
+                ) {
+                  parent.setAttribute(
+                    "data-original-text",
+                    node.nodeValue.trim(),
+                  );
+                }
+                const origText = parent.getAttribute("data-original-text");
+                if (origText) {
+                  node.nodeValue = convertFont(origText);
+                }
+              }
+            }
           }
         });
 
+        // 重新繪製字典與聊天室
         if (Object.keys(dictionary).length > 0) {
           const searchVal = document.getElementById("dictSearch")
             ? document.getElementById("dictSearch").value.trim()
@@ -1143,15 +1184,23 @@
         const type = document.getElementById("reportType").value;
         const row = document.createElement("div");
         row.className = "report-row";
-        
-        const placeholderA = currentLang === "zh-CN"
-          ? (type === "protect" ? "例外保护词汇 (例: 國民小學 / 從小學習)" : "中国用语 (例: 视频)")
-          : (type === "protect" ? "例外保護用語 (例: 國民小學 / 從小學習)" : "中國用語 (例: 視頻)");
-        const placeholderB = currentLang === "zh-CN" ? "台湾用语 (例: 影片)" : "台灣用語 (例: 影片)";
+
+        const placeholderA =
+          currentLang === "zh-CN"
+            ? type === "protect"
+              ? "例外保护词汇 (例: 國民小學 / 從小學習)"
+              : "中国用语 (例: 视频)"
+            : type === "protect"
+              ? "例外保護用語 (例: 國民小學 / 從小學習)"
+              : "中國用語 (例: 視頻)";
+        const placeholderB =
+          currentLang === "zh-CN"
+            ? "台湾用语 (例: 影片)"
+            : "台灣用語 (例: 影片)";
 
         row.innerHTML = `
             <input type="text" data-translate data-original-placeholder="${placeholderA}" placeholder="${placeholderA}" class="word-a">
-            <input type="text" data-translate data-original-placeholder="${placeholderB}" placeholder="${placeholderB}" class="word-b" style="${type === 'protect' ? 'display:none;' : ''}">
+            <input type="text" data-translate data-original-placeholder="${placeholderB}" placeholder="${placeholderB}" class="word-b" style="${type === "protect" ? "display:none;" : ""}">
             <button class="btn-delete" onclick="removeReportRow(this)">✖</button>
         `;
         container.appendChild(row);
@@ -1183,7 +1232,11 @@
           // 如果是 missing 或 wrong，必須兩欄都填寫
           if (type === "missing" || type === "wrong") {
             if (!rawCnTerm || !rawTwTerm) {
-              alert(convertFont("錯誤用語與沒有的用語回報，必須完整填寫中國用語與台灣用語兩欄！"));
+              alert(
+                convertFont(
+                  "錯誤用語與沒有的用語回報，必須完整填寫中國用語與台灣用語兩欄！",
+                ),
+              );
               return;
             }
           }
@@ -1245,12 +1298,18 @@
             convertFont(`成功發送 ${successCount} 組用語回報至機器人審核！`),
           );
           const container = document.getElementById("report-container");
-          const placeholderA = currentLang === "zh-CN" ? "中国用语 (例: 视频)" : "中國用語 (例: 視頻)";
-          const placeholderB = currentLang === "zh-CN" ? "台湾用语 (例: 影片)" : "台灣用語 (例: 影片)";
+          const placeholderA =
+            currentLang === "zh-CN"
+              ? "中国用语 (例: 视频)"
+              : "中國用語 (例: 視頻)";
+          const placeholderB =
+            currentLang === "zh-CN"
+              ? "台湾用语 (例: 影片)"
+              : "台灣用語 (例: 影片)";
           container.innerHTML = `
                     <div class="report-row">
                         <input type="text" data-translate data-original-placeholder="${placeholderA}" placeholder="${placeholderA}" class="word-a">
-                        <input type="text" data-translate data-original-placeholder="${placeholderB}" placeholder="${placeholderB}" class="word-b" style="${type === 'protect' ? 'display:none;' : ''}">
+                        <input type="text" data-translate data-original-placeholder="${placeholderB}" placeholder="${placeholderB}" class="word-b" style="${type === "protect" ? "display:none;" : ""}">
                     </div>`;
           cacheOriginalText();
           applyLanguage();

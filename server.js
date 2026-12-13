@@ -38,11 +38,35 @@ const dictDocRef = db.collection('dictionary').doc('main');
 
 // 啟動 Discord 機器人
 const discordClient = new Client({ intents: [GatewayIntentBits.Guilds] });
-discordClient.login(process.env.DISCORD_TOKEN);
+if (process.env.DISCORD_TOKEN) {
+    discordClient.login(process.env.DISCORD_TOKEN).catch((err) => {
+        console.error('❌ Discord 機器人登入失敗:', err);
+    });
+} else {
+    console.warn('⚠️ 未設定 DISCORD_TOKEN，Discord 審核與回饋通知功能將停用。');
+}
 
 discordClient.once('ready', () => {
     console.log(`🤖 Discord 機器人已上線: ${discordClient.user.tag}`);
 });
+
+// 簡易 IP 速率限制，防止 /api/report 與 /api/feedback 遭惡意洗版
+const rateLimitMap = new Map();
+function checkRateLimit(req, res, maxRequests = 30, windowMs = 60 * 1000) {
+    const ip = req.ip || req.socket?.remoteAddress || 'unknown';
+    const now = Date.now();
+    const record = rateLimitMap.get(ip);
+    if (!record || now - record.start > windowMs) {
+        rateLimitMap.set(ip, { start: now, count: 1 });
+        return true;
+    }
+    if (record.count >= maxRequests) {
+        res.status(429).json({ success: false, error: '操作過於頻繁，請稍後再試' });
+        return false;
+    }
+    record.count += 1;
+    return true;
+}
 
 app.use(express.json());
 
@@ -92,11 +116,39 @@ async function backupDictionary() {
 
 // --- 接收前端回報，並發送附帶按鈕的 Discord 訊息 ---
 app.post('/api/report', async (req, res) => {
-    const { type, cnTerm, twTerm } = req.body;
-    
+    if (!checkRateLimit(req, res, 30, 60 * 1000)) return;
+
+    const { type } = req.body || {};
+    let { cnTerm, twTerm } = req.body || {};
+
+    const allowedTypes = new Set(['missing', 'wrong', 'protect']);
+    if (!allowedTypes.has(type)) {
+        return res.status(400).json({ success: false, error: '無效的回報類型' });
+    }
+    if (typeof cnTerm !== 'string' || typeof twTerm !== 'string') {
+        return res.status(400).json({ success: false, error: '詞彙格式錯誤' });
+    }
+
+    cnTerm = cnTerm.replace(/[\r\n]/g, '').trim();
+    twTerm = twTerm.replace(/[\r\n]/g, '').trim();
+    if (type === 'protect' && cnTerm && !twTerm) {
+        twTerm = cnTerm;
+    }
+
+    if (!cnTerm || !twTerm) {
+        return res.status(400).json({ success: false, error: '詞彙不可為空' });
+    }
+    if (cnTerm.length > 45 || twTerm.length > 45) {
+        return res.status(400).json({ success: false, error: '單筆詞彙長度不可超過 45 字元' });
+    }
+
     try {
+        if (!process.env.DISCORD_TOKEN || !process.env.DISCORD_CHANNEL_ID || !discordClient.isReady()) {
+            return res.status(503).json({ success: false, error: 'Discord 服務尚未就緒' });
+        }
+
         const channel = await discordClient.channels.fetch(process.env.DISCORD_CHANNEL_ID);
-        
+
         // 修正：根據回報類型正確顯示名稱
         let typeText = '錯誤用語';
         if (type === 'missing') typeText = '缺少用語';
@@ -112,14 +164,14 @@ app.post('/api/report', async (req, res) => {
                 { name: "台灣用語", value: twTerm, inline: true }
             );
 
-        // 建立 同意 / 不同意 按鈕
+        // 使用換行符分隔避免詞彙中的底線「_」截斷資料，且長度受限於 45+45+9 <= 99 字元（符合 Discord 100 字元上限）
         const row = new ActionRowBuilder().addComponents(
             new ButtonBuilder()
-                .setCustomId(`approve_${cnTerm}_${twTerm}`)
+                .setCustomId(`approve\n${cnTerm}\n${twTerm}`)
                 .setLabel('✅ 同意並自動加入字典')
                 .setStyle(ButtonStyle.Success),
             new ButtonBuilder()
-                .setCustomId(`reject_${cnTerm}_${twTerm}`)
+                .setCustomId(`reject\n${cnTerm}\n${twTerm}`)
                 .setLabel('❌ 拒絕')
                 .setStyle(ButtonStyle.Danger)
         );
@@ -128,7 +180,7 @@ app.post('/api/report', async (req, res) => {
         res.json({ success: true, message: '回報成功' });
     } catch (err) {
         console.error('發送 Discord 失敗:', err);
-        res.status(500).json({ success: false });
+        res.status(500).json({ success: false, error: '回報發送失敗' });
     }
 });
 
@@ -136,13 +188,20 @@ app.post('/api/report', async (req, res) => {
 // 新增：處理前端的意見回饋
 // ==========================================
 app.post('/api/feedback', async (req, res) => {
-    const { content } = req.body;
-    
-    if (!content) {
+    if (!checkRateLimit(req, res, 15, 60 * 1000)) return;
+
+    const rawContent = req.body?.content;
+    if (typeof rawContent !== 'string' || !rawContent.trim()) {
         return res.status(400).json({ success: false, error: '內容不可為空' });
     }
 
+    const content = rawContent.trim().slice(0, 1800).replace(/```/g, '`\u200b``');
+
     try {
+        if (!process.env.DISCORD_TOKEN || !process.env.DISCORD_CHANNEL_ID || !discordClient.isReady()) {
+            return res.status(503).json({ success: false, error: 'Discord 服務尚未就緒' });
+        }
+
         const channel = await discordClient.channels.fetch(process.env.DISCORD_CHANNEL_ID);
         
         // 建立意見回饋專用的訊息卡片
@@ -157,7 +216,7 @@ app.post('/api/feedback', async (req, res) => {
         res.json({ success: true, message: '回饋發送成功' });
     } catch (err) {
         console.error('發送意見回饋至 Discord 失敗:', err);
-        res.status(500).json({ success: false });
+        res.status(500).json({ success: false, error: '回饋發送失敗' });
     }
 });
 
@@ -166,7 +225,18 @@ discordClient.on('interactionCreate', async interaction => {
     if (!interaction.isButton()) return;
 
     const customId = interaction.customId;
-    const [action, cnTerm, twTerm] = customId.split('_');
+    let action, cnTerm, twTerm;
+    if (customId.includes('\n')) {
+        [action, cnTerm, twTerm] = customId.split('\n');
+    } else {
+        // 相容舊版以底線分隔的按鈕訊息
+        const parts = customId.split('_');
+        action = parts[0];
+        cnTerm = parts[1];
+        twTerm = parts.slice(2).join('_');
+    }
+
+    if (!cnTerm || !twTerm) return;
 
     if (action === 'approve') {
         await interaction.deferUpdate(); 
@@ -201,29 +271,40 @@ const socketInfo = new Map();
 
 io.on('connection', (socket) => {
     socket.on('createRoom', (data) => {
+        const userId = typeof data?.id === 'string' && data.id.trim() ? data.id.trim().slice(0, 30) : 'Anonymous';
         const room = Math.random().toString(36).substring(2, 10);
         activeRooms.set(room, new Set([socket.id]));
-        socketInfo.set(socket.id, { room, id: data.id });
+        socketInfo.set(socket.id, { room, id: userId });
         socket.join(room);
         socket.emit('roomCreated', { room });
         socket.emit('sysMessage', `您已成功建立並加入聊天室。`);
     });
 
     socket.on('joinRoom', (data) => {
-        const { room, id } = data;
-        if (!activeRooms.has(room)) {
+        const room = typeof data?.room === 'string' ? data.room.trim() : '';
+        const userId = typeof data?.id === 'string' && data.id.trim() ? data.id.trim().slice(0, 30) : 'Anonymous';
+        if (!room || !activeRooms.has(room)) {
             socket.emit('roomError', '此聊天室已經失效或不存在！');
             return;
         }
+        const prev = socketInfo.get(socket.id);
+        if (prev && prev.room === room) return;
         activeRooms.get(room).add(socket.id);
-        socketInfo.set(socket.id, { room, id });
+        socketInfo.set(socket.id, { room, id: userId });
         socket.join(room);
-        socket.to(room).emit('sysMessage', `${id} 已匿名加入聊天室`);
+        socket.to(room).emit('sysMessage', `${userId} 已匿名加入聊天室`);
+        socket.emit('roomJoined', { room });
         socket.emit('sysMessage', `您已成功加入聊天室。`);
     });
 
     socket.on('sendMessage', (data) => {
-        io.to(data.room).emit('receiveMessage', { id: data.id, text: data.text });
+        const room = typeof data?.room === 'string' ? data.room.trim() : '';
+        const text = typeof data?.text === 'string' ? data.text.trim() : '';
+        const info = socketInfo.get(socket.id);
+        if (!room || !text || !info || info.room !== room || !activeRooms.has(room)) {
+            return;
+        }
+        io.to(room).emit('receiveMessage', { id: info.id, text });
     });
 
     socket.on('disconnect', () => {

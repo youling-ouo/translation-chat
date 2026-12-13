@@ -266,6 +266,10 @@
         margin-bottom: 15px;
         align-items: center;
       }
+      .report-row input {
+        flex: 1;
+        min-width: 0;
+      }
       select {
         margin-bottom: 20px;
       }
@@ -306,6 +310,7 @@
         border-radius: 50%;
         width: 30px;
         height: 30px;
+        flex-shrink: 0;
         cursor: pointer;
         font-weight: bold;
         display: inline-flex;
@@ -337,6 +342,12 @@
         padding: 15px;
         margin-top: 20px;
         border-radius: 4px;
+      }
+
+      @media (min-width: 769px) {
+        .section > h2 {
+          padding-right: 165px;
+        }
       }
 
       @media (max-width: 768px) {
@@ -486,7 +497,7 @@
               type="text"
               id="dictSearch"
               placeholder="搜尋中國用語或台灣用語..."
-              onkeyup="filterDict()"
+              oninput="filterDict()"
               data-translate
               data-original-placeholder="搜尋中國用語或台灣用語..."
             />
@@ -503,7 +514,7 @@
 
           <div
             class="output-box"
-            style="padding: 0; max-height: 55vh; overflow-y: auto"
+            style="padding: 0; max-height: 55vh; overflow-y: auto; white-space: normal;"
           >
             <table
               style="width: 100%; border-collapse: collapse; text-align: center"
@@ -592,7 +603,7 @@
               type="text"
               id="protectSearch"
               placeholder="搜尋例外保護詞彙..."
-              onkeyup="filterProtectDict()"
+              oninput="filterProtectDict()"
               data-translate
               data-original-placeholder="搜尋例外保護詞彙..."
             />
@@ -609,7 +620,7 @@
 
           <div
             class="output-box"
-            style="padding: 0; max-height: 55vh; overflow-y: auto"
+            style="padding: 0; max-height: 55vh; overflow-y: auto; white-space: normal;"
           >
             <table
               style="width: 100%; border-collapse: collapse; text-align: center"
@@ -716,8 +727,7 @@
               placeholder="請輸入需要翻譯的文章..."
             ></textarea>
             <div class="hint" data-translate>
-              💡 提示：電腦端 Enter 送出、Shift+Enter 換行；手機端直接 Enter
-              換行並點擊按鈕送出
+              💡 提示：電腦端 Enter 送出、Shift+Enter 換行；手機端直接 Enter 換行並點擊按鈕送出
             </div>
             <button
               class="action-btn"
@@ -1010,7 +1020,7 @@
         handleChatInputPreview();
       }
 
-      function switchTab(tabId) {
+      function switchTab(tabId, triggerEl) {
         document
           .querySelectorAll(".section")
           .forEach((sec) => sec.classList.remove("active"));
@@ -1018,11 +1028,26 @@
           .querySelectorAll(".tab-btn")
           .forEach((btn) => btn.classList.remove("active"));
         document.getElementById("section-" + tabId).classList.add("active");
-        event.currentTarget.classList.add("active");
+        const activeBtn =
+          triggerEl ||
+          document.querySelector(`.tab-btn[onclick*="'${tabId}'"]`);
+        if (activeBtn) activeBtn.classList.add("active");
 
         if (window.innerWidth <= 768) {
-          toggleSidebar();
+          const sidebar = document.getElementById("sidebar");
+          if (sidebar && sidebar.classList.contains("open")) {
+            toggleSidebar();
+          }
         }
+      }
+
+      function escapeHtml(str) {
+        return String(str)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
       }
 
       function handleKeydown(e, submitCallback) {
@@ -1034,10 +1059,74 @@
       }
 
       let dictionary = {};
+      let cachedTranslationIndex = null;
+
+      function rebuildTranslationIndex() {
+        const entries = Object.entries(dictionary).filter(
+          ([k, v]) => k && k.trim() !== "" && v && v.trim() !== "",
+        );
+        if (entries.length === 0) {
+          cachedTranslationIndex = null;
+          return;
+        }
+
+        const expandedDict = {};
+        entries.forEach(([cnKey, twVal]) => {
+          expandedDict[cnKey] = twVal;
+          expandedDict[tw2cn(cnKey)] = twVal;
+        });
+        const twKeys = Object.keys(expandedDict)
+          .filter((k) => k && k.trim() !== "")
+          .sort((a, b) => b.length - a.length);
+        const twRegex =
+          twKeys.length > 0
+            ? new RegExp(
+                twKeys
+                  .map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+                  .join("|"),
+                "g",
+              )
+            : null;
+
+        // 1. 第一輪：先建立真正的「繁 -> 簡」翻譯對應（cnKey !== twVal）
+        const reverseDict = {};
+        entries.forEach(([key, val]) => {
+          if (key !== val) {
+            reverseDict[val] = key;
+            reverseDict[cn2tw(val)] = key;
+          }
+        });
+
+        // 2. 第二輪：再補上純例外保護詞（key === val），但不覆蓋已存在的真實翻譯對應
+        entries.forEach(([key, val]) => {
+          if (key === val) {
+            if (!reverseDict[val]) reverseDict[val] = key;
+            const twForm = cn2tw(val);
+            if (!reverseDict[twForm]) reverseDict[twForm] = key;
+          }
+        });
+
+        const cnValues = Object.keys(reverseDict)
+          .filter((v) => v && v.trim() !== "")
+          .sort((a, b) => b.length - a.length);
+        const cnRegex =
+          cnValues.length > 0
+            ? new RegExp(
+                cnValues
+                  .map((v) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+                  .join("|"),
+                "g",
+              )
+            : null;
+
+        cachedTranslationIndex = { expandedDict, twRegex, reverseDict, cnRegex };
+      }
+
       fetch("/dict.json")
         .then((res) => res.json())
         .then((data) => {
-          dictionary = data;
+          dictionary = data || {};
+          rebuildTranslationIndex();
           renderDictTable();
           renderProtectTable();
         })
@@ -1050,29 +1139,13 @@
 
       function translateDirectional(text, toTaiwan) {
         if (!text || Object.keys(dictionary).length === 0) return text;
-
-        const expandedDict = {};
-        Object.keys(dictionary).forEach((cnKey) => {
-          const twVal = dictionary[cnKey];
-          if (cnKey && twVal) {
-            expandedDict[cnKey] = twVal;
-            expandedDict[tw2cn(cnKey)] = twVal;
-          }
-        });
+        if (!cachedTranslationIndex) rebuildTranslationIndex();
+        if (!cachedTranslationIndex) return text;
 
         if (toTaiwan) {
-          const keys = Object.keys(expandedDict)
-            .filter((k) => k && k.trim() !== "")
-            .sort((a, b) => b.length - a.length);
-
-          if (keys.length === 0) return text;
-
-          const escapedKeys = keys.map((k) =>
-            k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
-          );
-          const regex = new RegExp(escapedKeys.join("|"), "g");
-
-          return text.replace(regex, (matched) => {
+          const { expandedDict, twRegex } = cachedTranslationIndex;
+          if (!twRegex) return text;
+          return text.replace(twRegex, (matched) => {
             return (
               expandedDict[matched] ||
               expandedDict[convertFont(matched)] ||
@@ -1080,38 +1153,9 @@
             );
           });
         } else {
-          // 1. 第一輪：先建立真正的「繁 -> 簡」翻譯對應（cnKey !== twVal）
-          const reverseDict = {};
-          Object.keys(dictionary).forEach((key) => {
-            const val = dictionary[key];
-            if (key && val && key !== val) {
-              reverseDict[val] = key;
-              reverseDict[cn2tw(val)] = key;
-            }
-          });
-
-          // 2. 第二輪：再補上純例外保護詞（key === val），但絕不覆蓋已存在的真實翻譯對應
-          Object.keys(dictionary).forEach((key) => {
-            const val = dictionary[key];
-            if (key && val && key === val) {
-              if (!reverseDict[val]) reverseDict[val] = key;
-              const twForm = cn2tw(val);
-              if (!reverseDict[twForm]) reverseDict[twForm] = key;
-            }
-          });
-
-          const values = Object.keys(reverseDict)
-            .filter((v) => v && v.trim() !== "")
-            .sort((a, b) => b.length - a.length);
-
-          if (values.length === 0) return text;
-
-          const escapedValues = values.map((v) =>
-            v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
-          );
-          const regex = new RegExp(escapedValues.join("|"), "g");
-
-          return text.replace(regex, (matched) => {
+          const { reverseDict, cnRegex } = cachedTranslationIndex;
+          if (!cnRegex) return text;
+          return text.replace(cnRegex, (matched) => {
             return (
               reverseDict[matched] ||
               reverseDict[convertFont(matched)] ||
@@ -1204,8 +1248,11 @@
         const sanitizeTerm = (str) => {
           return str
             .trim()
-            .replace(/[\.。@#\$%\^&\*\(\)\+\=\[\]\{\};:'",<>/?\\|`~!0-9]/g, "");
+            .replace(/[\r\n\.。@#\$%\^&\*\(\)\+\=\[\]\{\};:'",<>/?\\|`~!_]/g, "");
         };
+
+        let hasAnyNonEmptyInput = false;
+        let hasDuplicateSkipped = false;
 
         for (let row of rows) {
           let rawCnTerm = row.querySelector(".word-a").value.trim();
@@ -1231,6 +1278,7 @@
             rawTwTerm = rawCnTerm;
           }
 
+          hasAnyNonEmptyInput = true;
           let cnTerm = sanitizeTerm(rawCnTerm);
           let twTerm = sanitizeTerm(rawTwTerm);
 
@@ -1244,11 +1292,14 @@
           if (cnTerm && twTerm) {
             const exists = Object.keys(dictionary).some((k) => {
               const isKeyMatch = k === cnTerm || tw2cn(k) === tw2cn(cnTerm);
-              const isValueMatch = dictionary[k] === twTerm;
+              const isValueMatch =
+                dictionary[k] === twTerm ||
+                tw2cn(dictionary[k]) === tw2cn(twTerm);
               return isKeyMatch && isValueMatch;
             });
 
             if (exists) {
+              hasDuplicateSkipped = true;
               alert(
                 convertFont(
                   `詞彙「${cnTerm} ➔ ${twTerm}」在字典中已經存在，無需重複回報！`,
@@ -1272,7 +1323,15 @@
           }
         }
 
-        if (totalToSubmit === 0 && rows.length > 0) {
+        if (!hasAnyNonEmptyInput && type === "protect") {
+          alert(convertFont("請至少填寫一筆例外保護用語！"));
+          return;
+        }
+
+        if (totalToSubmit === 0 && (hasDuplicateSkipped || rows.length > 0)) {
+          if (hasAnyNonEmptyInput && !hasDuplicateSkipped) {
+            alert(convertFont("請輸入有效的詞彙文字（不可僅包含特殊符號）！"));
+          }
           return;
         }
 
@@ -1283,8 +1342,12 @@
           const container = document.getElementById("report-container");
           const placeholderA =
             currentLang === "zh-CN"
-              ? "中国用语 (例: 视频)"
-              : "中國用語 (例: 視頻)";
+              ? type === "protect"
+                ? "例外保护词汇 (例: 國民小學 / 從小學習)"
+                : "中国用语 (例: 视频)"
+              : type === "protect"
+                ? "例外保護用語 (例: 國民小學 / 從小學習)"
+                : "中國用語 (例: 視頻)";
           const placeholderB =
             currentLang === "zh-CN"
               ? "台湾用语 (例: 影片)"
@@ -1329,10 +1392,24 @@
 
       let socket;
       let currentRoom = null;
+      let hasJoinedInitialRoom = false;
       let myId = "User_" + Math.floor(Math.random() * 10000);
+
+      function showRoomLink(roomId) {
+        const url = new URL(window.location.href);
+        url.searchParams.set("room", roomId);
+        document.getElementById("roomLink").innerText = url.href;
+        document.getElementById("room-link-container").style.display = "block";
+        document.getElementById("createRoomBtn").style.display = "none";
+      }
 
       function initChat() {
         socket = io();
+        socket.on("connect", () => {
+          if (currentRoom && hasJoinedInitialRoom) {
+            socket.emit("joinRoom", { room: currentRoom, id: myId });
+          }
+        });
         socket.on("receiveMessage", (data) => {
           const isSelf = data.id === myId;
           addMessageToChat(data.id, data.text, isSelf);
@@ -1342,14 +1419,17 @@
         });
         socket.on("roomCreated", (data) => {
           currentRoom = data.room;
-          const url = new URL(window.location.href);
-          url.searchParams.set("room", currentRoom);
-          document.getElementById("roomLink").innerText = url.href;
-          document.getElementById("room-link-container").style.display =
-            "block";
-          document.getElementById("createRoomBtn").style.display = "none";
+          hasJoinedInitialRoom = true;
+          showRoomLink(currentRoom);
+        });
+        socket.on("roomJoined", (data) => {
+          currentRoom = data.room;
+          hasJoinedInitialRoom = true;
+          showRoomLink(currentRoom);
         });
         socket.on("roomError", (msg) => {
+          currentRoom = null;
+          hasJoinedInitialRoom = false;
           alert(convertFont(msg));
           window.location.href = window.location.pathname;
         });
@@ -1363,18 +1443,9 @@
       function joinExistingRoom(roomId) {
         if (!socket) initChat();
         currentRoom = roomId;
+        hasJoinedInitialRoom = true;
         socket.emit("joinRoom", { room: currentRoom, id: myId });
-        document
-          .querySelectorAll(".section")
-          .forEach((sec) => sec.classList.remove("active"));
-        document
-          .querySelectorAll(".tab-btn")
-          .forEach((btn) => btn.classList.remove("active"));
-        document.getElementById("section-chat").classList.add("active");
-
-        const chatBtn = document.querySelector(".tab-btn[onclick*='chat']");
-        if (chatBtn) chatBtn.classList.add("active");
-
+        switchTab("chat");
         document.getElementById("createRoomBtn").style.display = "none";
       }
 
@@ -1435,7 +1506,12 @@
           ? "#c7d0f8"
           : "#8e9297";
 
-        msgDiv.innerHTML = `<div style="font-size: 12px; color: ${headerColor}; margin-bottom: 4px;">${id} ${isShowOrig ? "(原文)" : ""}</div>${convertFont(currentDisplay).replace(/\n/g, "<br>")}`;
+        const safeId = escapeHtml(id);
+        const safeDisplay = escapeHtml(convertFont(currentDisplay)).replace(
+          /\n/g,
+          "<br>",
+        );
+        msgDiv.innerHTML = `<div style="font-size: 12px; color: ${headerColor}; margin-bottom: 4px;">${safeId} ${isShowOrig ? "(原文)" : ""}</div>${safeDisplay}`;
       }
 
       function addSysMessage(text) {
@@ -1452,14 +1528,62 @@
 
       function copyLink() {
         const link = document.getElementById("roomLink").innerText;
-        navigator.clipboard
-          .writeText(link)
-          .then(() => alert(convertFont("已複製邀請連結！")));
+        if (navigator.clipboard && window.isSecureContext) {
+          navigator.clipboard
+            .writeText(link)
+            .then(() => alert(convertFont("已複製邀請連結！")))
+            .catch(() => fallbackCopyText(link));
+        } else {
+          fallbackCopyText(link);
+        }
+      }
+
+      function fallbackCopyText(text) {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+          document.execCommand("copy");
+          alert(convertFont("已複製邀請連結！"));
+        } catch (err) {
+          alert(convertFont("複製失敗，請手動選取連結複製。"));
+        }
+        document.body.removeChild(ta);
+      }
+
+      function matchesCrossScriptSearch(text, query) {
+        if (!query) return true;
+        if (!text) return false;
+        const q = query.toLowerCase();
+        const qCn = tw2cn(query).toLowerCase();
+        const qTw = cn2tw(query).toLowerCase();
+
+        const variants = [
+          text.toLowerCase(),
+          tw2cn(text).toLowerCase(),
+          cn2tw(text).toLowerCase(),
+        ];
+        return variants.some(
+          (v) => v.includes(q) || v.includes(qCn) || v.includes(qTw),
+        );
       }
 
       // ====== 字典與分頁管理 ======
       let currentPage = 1;
       const pageSize = 15;
+
+      function getFilteredDictEntries(searchTerm = "") {
+        return Object.entries(dictionary).filter(([cn, tw]) => {
+          if (!searchTerm) return true;
+          return (
+            matchesCrossScriptSearch(cn, searchTerm) ||
+            matchesCrossScriptSearch(tw, searchTerm)
+          );
+        });
+      }
 
       function renderDictTable(searchTerm = "") {
         const tbody = document.getElementById("dictTableBody");
@@ -1470,13 +1594,7 @@
 
         if (!tbody || !countDiv) return;
 
-        const filteredEntries = Object.entries(dictionary).filter(
-          ([cn, tw]) => {
-            if (!searchTerm) return true;
-            return cn.includes(searchTerm) || tw.includes(searchTerm);
-          },
-        );
-
+        const filteredEntries = getFilteredDictEntries(searchTerm);
         const totalItems = filteredEntries.length;
         const totalPages = Math.ceil(totalItems / pageSize) || 1;
 
@@ -1490,14 +1608,35 @@
         );
 
         tbody.innerHTML = "";
-        pageEntries.forEach(([cn, tw]) => {
+        if (pageEntries.length === 0) {
           const tr = document.createElement("tr");
-          tr.innerHTML = `
-            <td style="padding: 10px 12px; border-bottom: 1px solid #40444b; text-align: center;">${convertFont(cn)}</td>
-            <td style="padding: 10px 12px; border-bottom: 1px solid #40444b; text-align: center;">${convertFont(tw)}</td>
-          `;
+          const td = document.createElement("td");
+          td.colSpan = 2;
+          td.style.cssText =
+            "padding: 20px; color: #8e9297; text-align: center;";
+          td.textContent = convertFont(
+            searchTerm ? "查無符合搜尋條件的詞彙" : "目前字典尚無收錄詞彙",
+          );
+          tr.appendChild(td);
           tbody.appendChild(tr);
-        });
+        } else {
+          pageEntries.forEach(([cn, tw]) => {
+            const tr = document.createElement("tr");
+            const tdCn = document.createElement("td");
+            tdCn.style.cssText =
+              "padding: 10px 12px; border-bottom: 1px solid #40444b; text-align: center;";
+            tdCn.textContent = convertFont(cn);
+
+            const tdTw = document.createElement("td");
+            tdTw.style.cssText =
+              "padding: 10px 12px; border-bottom: 1px solid #40444b; text-align: center;";
+            tdTw.textContent = convertFont(tw);
+
+            tr.appendChild(tdCn);
+            tr.appendChild(tdTw);
+            tbody.appendChild(tr);
+          });
+        }
 
         countDiv.innerText = convertFont(
           `目前共收錄 ${Object.keys(dictionary).length} 筆詞彙 (符合搜尋 ${totalItems} 筆)`,
@@ -1528,12 +1667,7 @@
 
       function nextPage() {
         const term = document.getElementById("dictSearch").value.trim();
-        const filteredEntries = Object.entries(dictionary).filter(
-          ([cn, tw]) => {
-            if (!term) return true;
-            return cn.includes(term) || tw.includes(term);
-          },
-        );
+        const filteredEntries = getFilteredDictEntries(term);
         const totalPages = Math.ceil(filteredEntries.length / pageSize) || 1;
 
         if (currentPage < totalPages) {
@@ -1546,6 +1680,18 @@
       let currentProtectPage = 1;
       const protectPageSize = 15;
 
+      function getFilteredProtectEntries(searchTerm = "") {
+        const protectEntries = Object.entries(dictionary).filter(
+          ([cn, tw]) => cn === tw,
+        );
+        return {
+          totalProtectCount: protectEntries.length,
+          filteredEntries: protectEntries.filter(([cn]) =>
+            matchesCrossScriptSearch(cn, searchTerm),
+          ),
+        };
+      }
+
       function renderProtectTable(searchTerm = "") {
         const tbody = document.getElementById("protectTableBody");
         const countDiv = document.getElementById("protectCount");
@@ -1555,15 +1701,8 @@
 
         if (!tbody || !countDiv) return;
 
-        const protectEntries = Object.entries(dictionary).filter(
-          ([cn, tw]) => cn === tw,
-        );
-
-        const filteredEntries = protectEntries.filter(([cn]) => {
-          if (!searchTerm) return true;
-          return cn.includes(searchTerm);
-        });
-
+        const { totalProtectCount, filteredEntries } =
+          getFilteredProtectEntries(searchTerm);
         const totalItems = filteredEntries.length;
         const totalPages = Math.ceil(totalItems / protectPageSize) || 1;
 
@@ -1578,19 +1717,31 @@
 
         tbody.innerHTML = "";
         if (pageEntries.length === 0) {
-          tbody.innerHTML = `<tr><td style="padding: 20px; color: #8e9297; text-align: center;">${convertFont("目前尚無例外保護詞條")}</td></tr>`;
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.style.cssText =
+            "padding: 20px; color: #8e9297; text-align: center;";
+          td.textContent = convertFont(
+            searchTerm && totalProtectCount > 0
+              ? "查無符合搜尋條件的保護詞條"
+              : "目前尚無例外保護詞條",
+          );
+          tr.appendChild(td);
+          tbody.appendChild(tr);
         } else {
           pageEntries.forEach(([cn]) => {
             const tr = document.createElement("tr");
-            tr.innerHTML = `
-              <td style="padding: 10px 12px; border-bottom: 1px solid #40444b; text-align: center;">${convertFont(cn)}</td>
-            `;
+            const td = document.createElement("td");
+            td.style.cssText =
+              "padding: 10px 12px; border-bottom: 1px solid #40444b; text-align: center;";
+            td.textContent = convertFont(cn);
+            tr.appendChild(td);
             tbody.appendChild(tr);
           });
         }
 
         countDiv.innerText = convertFont(
-          `目前共收錄 ${protectEntries.length} 筆例外保護詞條 (符合搜尋 ${totalItems} 筆)`,
+          `目前共收錄 ${totalProtectCount} 筆例外保護詞條 (符合搜尋 ${totalItems} 筆)`,
         );
         if (pageInfo) {
           pageInfo.innerText = convertFont(
@@ -1618,13 +1769,7 @@
 
       function nextProtectPage() {
         const term = document.getElementById("protectSearch").value.trim();
-        const protectEntries = Object.entries(dictionary).filter(
-          ([cn, tw]) => cn === tw,
-        );
-        const filteredEntries = protectEntries.filter(([cn]) => {
-          if (!term) return true;
-          return cn.includes(term);
-        });
+        const { filteredEntries } = getFilteredProtectEntries(term);
         const totalPages =
           Math.ceil(filteredEntries.length / protectPageSize) || 1;
 
